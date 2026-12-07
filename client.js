@@ -10321,8 +10321,14 @@ function formatMoneyText(value) {
 
         /** 把表单状态收敛成要提交的站点描述。 */
         function collect() {
+          /**
+           * 站点 id：与同步到 DSH 的 provider 名一致，也是成本统计里
+           * `byProvider` 的键 —— 手动余额扣减要按它取累计成本。
+           */
+          const siteId = form.id
+            || (form.label || form.baseUrl).trim().replace(/\s+/g, '-').toLowerCase()
           return {
-            id: form.id || (form.label || form.baseUrl).trim().replace(/\s+/g, '-').toLowerCase(),
+            id: siteId,
             label: form.label,
             baseUrl: form.baseUrl,
             // 只有「原样采纳、地址没改」时才把复用的凭据引用带下去；
@@ -10331,9 +10337,27 @@ function formatMoneyText(value) {
             api: form.api ?? 'openai-completions',
             service: form.service ?? 'custom',
             balanceKind: form.balanceKind ?? 'auto',
-            // 手填余额：保存成 lastBalance，页面就按它显示
+            /**
+             * 手填余额（issue #12）。
+             *
+             * 只存静态数字的话，产生消耗后余额永远不动 —— 用户看到「花了钱
+             * 但余额没少」。所以同时记下设置那一刻该供应商的**累计成本基线**
+             * （`cost.byProvider[siteId]`），之后显示时用
+             * `当前累计 − 基线` 算出这期间花掉的钱并扣减。
+             *
+             * 两项都写：lastBalance 让页面立刻有值可显示，
+             * manualBalance 供后续推算与「重新设置」时重置基线。
+             */
             ...(form.manualBalance !== undefined && form.manualBalance !== ''
-              ? { lastBalance: { usd: Number(form.manualBalance) }, lastCheckedAt: Date.now() }
+              ? {
+                manualBalance: {
+                  usd: Number(form.manualBalance),
+                  baselineUsd: Number((data?.cost?.byProvider ?? {})[siteId] ?? 0),
+                  at: Date.now(),
+                },
+                lastBalance: { usd: Number(form.manualBalance), ok: true },
+                lastCheckedAt: Date.now(),
+              }
               : {}),
             models: (form.models ?? []).map((model) => ({
               id: model.id,
@@ -10583,7 +10607,40 @@ function formatMoneyText(value) {
       }]
 
       const supplierPage = (() => {
-        const sites = balanceState.sites ?? []
+        /**
+         * 应用手动余额扣减（issue #12）。
+         *
+         * 没有余额接口的站点由用户手填金额。若原样显示，消耗发生后数字不动。
+         * 这里按「设置时的累计成本基线 → 当前累计成本」的差额扣减：
+         *
+         *   剩余 = 手填值 − (当前累计 − 基线)
+         *
+         * 用累计成本做基线而不是「按天截断」，是因为同一天内可能先设置余额
+         * 后产生消耗，按天切分会把设置前的消耗也扣掉。基线法在任意时刻
+         * 设置都准确。
+         *
+         * 未定价模型不计入（成本算不出来就不乱扣），页面另有「未定价」提示。
+         */
+        const sites = (balanceState.sites ?? []).map((site) => {
+          const manual = site.manualBalance
+          if (manual === null || manual === undefined || typeof manual.usd !== 'number') return site
+          const currentCost = Number((data?.cost?.byProvider ?? {})[site.id] ?? 0)
+          const baseline = Number(manual.baselineUsd ?? 0)
+          // 成本可能因补价/价格更新而回退，负数按 0 处理
+          const spent = Math.max(0, currentCost - baseline)
+          const remaining = manual.usd - spent
+          return {
+            ...site,
+            manualSpentUsd: spent,
+            // 覆盖展示用的余额；标注来源，卡片据此说明「含消耗扣减」
+            lastBalance: {
+              ...(site.lastBalance ?? {}),
+              usd: remaining,
+              ok: true,
+              manualDerived: true,
+            },
+          }
+        })
         const discovered = (balanceState.discovered ?? [])
           .filter((entry) => !sites.some((site) => site.id === entry.id))
 
@@ -10767,7 +10824,14 @@ function formatMoneyText(value) {
                         apiKey: '', keyEnv: site.keyEnv ?? '',
                         models: Array.isArray(site.models) ? site.models : [],
                         available: Array.isArray(site.models) ? site.models : [],
-                        manualBalance: '', editing: true,
+                        // 预填当前余额（已扣除消耗），用户看到的就是页面上那个数
+                        manualBalance: (() => {
+                          const b = site.lastBalance
+                          const usd = b === null || b === undefined ? undefined : b.usd
+                          return typeof usd === 'number' && Number.isFinite(usd)
+                            ? String(Number(usd.toFixed(2))) : ''
+                        })(),
+                        editing: true,
                       }),
                     }, t('supplier.setBalance')))),
             ),

@@ -2303,6 +2303,33 @@ const discoveredEntry = () => ({
   check('pill 有 grab 光标', /\.tu-float-pill \{[\s\S]{0,300}?cursor: grab/.test(src), true)
 }
 
+// —— 手动余额按消耗扣减（issue #12）——
+// 公式：剩余 = 手填值 − max(0, 当前累计成本 − 设置时基线)
+// 用累计成本做基线而非「按天切分」，是因为同一天内可能先设余额后消耗。
+{
+  const src = readFileSync(join(here, '..', 'client.js'), 'utf8')
+  check('保存时记录基线', /baselineUsd: Number\(\(data\?\.cost\?\.byProvider/.test(src), true)
+  check('显示时应用扣减', /const spent = Math\.max\(0, currentCost - baseline\)/.test(src), true)
+
+  // 数值验证：复刻同一套公式
+  const derive = (manualUsd, baselineUsd, currentCost) => {
+    const spent = Math.max(0, currentCost - baselineUsd)
+    return { spent, remaining: manualUsd - spent }
+  }
+  // 注意本文件的 check 是真值断言：比较要写在第二个参数里
+  const a = derive(100, 5, 15)   // 期间花了 10
+  check('扣减正确', a.remaining === 90, `实际 ${a.remaining}`)
+  check('扣减额正确', a.spent === 10, `实际 ${a.spent}`)
+
+  const b = derive(100, 5, 5)    // 无新增消耗
+  check('无消耗时不扣', b.remaining === 100, `实际 ${b.remaining}`)
+
+  // 成本可能因补价/价格表更新而变小，此时不能反向「增加」余额
+  const c = derive(100, 5, 2)
+  check('成本回退时不倒扣', c.remaining === 100, `实际 ${c.remaining}`)
+  check('成本回退时 spent 归零', c.spent === 0, `实际 ${c.spent}`)
+}
+
 if (failures.length > 0) {
   if (componentErrors.length > 0) {
     console.error('组件抛错：')

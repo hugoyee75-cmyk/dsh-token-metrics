@@ -447,6 +447,19 @@ export function normalizeModelList(body) {
  * 只存「站点配置 + 最近一次探测结果」，**绝不存密钥**。密钥由 DSH 的
  * 凭据服务托管，这里只留一个引用名。
  */
+/** 规范化手动余额记录；无效时返回 undefined（不写该字段）。 */
+function sanitizeManualBalance(input) {
+  if (input === null || typeof input !== 'object') return undefined
+  const usd = Number(input.usd)
+  if (!Number.isFinite(usd)) return undefined
+  const baseline = Number(input.baselineUsd)
+  return {
+    usd,
+    baselineUsd: Number.isFinite(baseline) ? baseline : 0,
+    at: Number.isFinite(Number(input.at)) ? Number(input.at) : Date.now(),
+  }
+}
+
 export class BalanceBook {
   /**
    * @param {object} options
@@ -514,6 +527,30 @@ export class BalanceBook {
       models: input.models ?? [],
       kind: input.kind ?? 'auto',
       lastBalance: input.lastBalance,
+      /**
+       * 手动填写的余额与其基线（issue #12）。
+       *
+       * 没有余额接口的站点由用户手填一个数字。若只存静态值，产生消耗后
+       * 余额永远不变 —— 用户看到的是「花了钱但余额没少」。
+       * 现在连基线一起存：`{ usd, baselineUsd }`，其中 baselineUsd 是
+       * 设置那一刻该供应商的累计成本，之后用「当前累计 − 基线」得出这
+       * 期间的实际消耗并从 usd 里扣掉。
+       *
+       * **必须加入这个白名单**，否则保存时会被过滤掉（与 models/keyEnv
+       * 曾经被剥掉是同一类问题）。
+       */
+      /**
+       * 注意：**无效/未传时不要写这个键**。
+       *
+       * upsertSite 是 `{ ...previous, ...site }` 合并，若这里写
+       * `manualBalance: undefined`，展开会把上一次的记录覆盖掉 ——
+       * 用户只改个名字、没碰余额，扣减跟踪就被清空了。
+       * 只有确实解析出有效值时才带上该字段。
+       */
+      ...(() => {
+        const manual = sanitizeManualBalance(input.manualBalance)
+        return manual === undefined ? {} : { manualBalance: manual }
+      })(),
       lastCheckedAt: input.lastCheckedAt,
       error: input.error,
     })
@@ -596,6 +633,11 @@ export class BalanceBook {
         models: site.models ?? [],
         kind: site.kind,
         lastBalance: site.lastBalance ?? null,
+        /**
+         * 手动余额记录也必须给到前端 —— 它是「按消耗扣减」的基线来源。
+         * 早先漏在白名单外，前端拿不到，扣减自然无从谈起（issue #12）。
+         */
+        manualBalance: site.manualBalance ?? null,
         noPlan: site.noPlan === true,
         lastCheckedAt: site.lastCheckedAt ?? 0,
         error: site.error ?? '',
@@ -693,6 +735,14 @@ function sanitizeSite(input) {
         })
       : [],
     lastBalance: input?.lastBalance ?? null,
+    /**
+     * 手动余额记录（issue #12）。同样只在有效时写键，避免合并时把
+     * 上一次的记录覆盖成 undefined。
+     */
+    ...(() => {
+      const manual = sanitizeManualBalance(input?.manualBalance)
+      return manual === undefined ? {} : { manualBalance: manual }
+    })(),
     lastCheckedAt: Number(input?.lastCheckedAt ?? 0) || 0,
     error: typeof input?.error === 'string' ? input.error : '',
   }

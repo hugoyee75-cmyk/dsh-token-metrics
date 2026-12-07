@@ -393,6 +393,46 @@ check('非字符串安全', normalizeBaseUrl(null), '')
 
 //#endregion
 
+//#region 手动余额记录（issue #12）
+
+// 无余额接口的站点由用户手填金额。若只存静态值，产生消耗后余额永远不动。
+// 实现上要连「设置时的累计成本基线」一起存，前端才能按差额扣减。
+// 三个环节任何一处漏掉都会让功能静默失效：
+//   ① sanitizeSite 白名单（保存时保留）
+//   ② status() 输出白名单（前端拿得到）
+//   ③ 未传时不覆盖（只改名字不会清空跟踪）
+{
+  const dir = mkdtempSync(join(tmpdir(), 'tm-mb-'))
+  try {
+    const book = new BalanceBook({ dataDir: dir })
+    book.upsertSite({
+      id: 'mb-site', label: '手填余额', baseUrl: 'https://x.test',
+      manualBalance: { usd: 100, baselineUsd: 5, at: 1_700_000_000_000 },
+    })
+    const saved = book.sites.find((x) => x.id === 'mb-site')
+    check('manualBalance.usd 被保存', saved.manualBalance?.usd, 100)
+    check('manualBalance.baselineUsd 被保存', saved.manualBalance?.baselineUsd, 5)
+
+    // status() 必须把它给到前端，否则前端算不出扣减
+    const out = book.status().sites.find((x) => x.id === 'mb-site')
+    check('status 输出 manualBalance', out?.manualBalance?.usd, 100)
+
+    // 只改名字、不传 manualBalance：不能被清空
+    book.upsertSite({ id: 'mb-site', label: '改个名', baseUrl: 'https://x.test' })
+    const after = book.sites.find((x) => x.id === 'mb-site')
+    check('未传时不覆盖已有记录', after.manualBalance?.usd, 100)
+    check('名字确实改了', after.label, '改个名')
+
+    // 无效输入不应写入
+    book.upsertSite({ id: 'mb-site', label: '改名2', manualBalance: { usd: 'abc' } })
+    check('无效值不破坏原记录', book.sites.find((x) => x.id === 'mb-site').manualBalance?.usd, 100)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+//#endregion
+
 if (failures.length > 0) {
   console.log('失败：')
   for (const line of failures) console.log(`  ✗ ${line}`)

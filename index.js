@@ -1593,6 +1593,15 @@ class TokenUsageTracker {
         // 无法拆到天，所以这里按天重算时用峰时价——日级估算足够，
         // 且不会把谷时调用算成峰时价而高估）。
         const costByDay = {}
+        /**
+         * 按供应商累计成本。
+         *
+         * 用途：手动填写余额的站点要按「实际消耗」扣减余额 —— 前端在设置
+         * 余额时记下此刻该供应商的累计成本作为基线，之后用
+         * `当前累计 − 基线` 得到这期间花掉的钱（issue #12）。
+         * 累计口径在这里算，前端不必重复实现一遍定价逻辑。
+         */
+        const byProviderCost = {}
         const unpriced = []
         for (const [key, counters] of Object.entries(this.store.byModel)) {
           // key 形如 provider/model
@@ -1617,6 +1626,7 @@ class TokenUsageTracker {
             usd = costOf(counters, price, multiplier)
           }
           totalUsd += usd
+          byProviderCost[providerName] = (byProviderCost[providerName] ?? 0) + usd
           byModelCost[key] = {
             usd,
             priced: true,
@@ -1709,6 +1719,8 @@ class TokenUsageTracker {
           byDay: costByDay,
           byModel: byModelCost,
           byModelName: byModelNameCost,
+          // 按供应商累计成本（手动余额扣减用，见 issue #12）
+          byProvider: byProviderCost,
           // 悬浮窗用：今天逐模型 / 逐供应商金额。没有今天的调用时为空对象。
           todayByModel: todayByModel ?? {},
           todayByProvider,
