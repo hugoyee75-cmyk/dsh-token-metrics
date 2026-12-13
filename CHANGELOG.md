@@ -3,6 +3,29 @@
 本文件记录本项目的显著变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.5] - 2026-12-13
+
+修复 Node 26 大量会话帧下磁盘回扫解压退化为 O(N²)、阻塞启动的问题。
+
+### 修复
+
+- **多帧 zstd 解压复杂度退化**（issue #13 by @wendyltan）：旧实现对每个 magic 候选
+  重复解压同一帧的长前缀。现在按 RFC 8878 解析 frame/block 边界，逐帧解码，避免
+  Node 22/24/26 拼接帧行为差异导致的数据遗漏或重复工作
+- 解码失败后重新同步，候选帧必须通过结构解析和 decoder 校验；损坏恢复时不信任
+  skippable magic 声明的长度
+- 对畸形输入设置 block 解析和 decoder 输入预算，限制重叠伪 magic 带来的额外工作
+- 截断的单帧不再接受 Node zlib 静默返回的部分前缀；保留可识别的完整帧
+
+### 验证
+
+- 五份固定的最大真实会话日志：44.5 MB 压缩输入、187.3 MB 解压输出，约 325 ms；
+  每份 SHA-256 均与 `zstd -dc` 一致，decoder 输入总量为原文件大小（1.00×）
+- 回归覆盖多帧、帧内伪 magic、损坏帧吞并后续帧、截断输入、skippable frame、
+  decoder 调用数和大量畸形 magic
+
+[0.4.5]: https://github.com/hugoyee75-cmyk/dsh-token-metrics/releases/tag/v0.4.5
+
 ## [0.4.4] - 2026-12-07
 
 手动填写的余额现在会随实际消耗扣减。
