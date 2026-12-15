@@ -15,6 +15,8 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { BalanceBook } from '../src/balance.js'
+import { syncProviderToDsh } from '../src/sync.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -339,8 +341,15 @@ const summaryResponse = () => ({
   },
 })
 
-globalThis.fetch = async (url) => {
+const supplierSaveRequests = []
+globalThis.fetch = async (url, init) => {
   const target = String(url)
+  if (target === '/api/dsh-token-metrics/supplier/sync') {
+    const payload = JSON.parse(init.body)
+    supplierSaveRequests.push(payload)
+    balanceResponse = { ...balanceResponse, sites: [payload.site] }
+    return { ok: true, status: 200, async json() { return { ok: true, ...balanceResponse } } }
+  }
   // 余额/供应商接口：返回用例准备好的数据
   if (target.includes('/api/dsh-token-metrics/balance')
     && !target.includes('/probe')) {
@@ -2181,6 +2190,104 @@ const discoveredEntry = () => ({
   formTree = panel.component({ t: panelInject.t, locale: panelInject.locale })
   check('换服务后保存提示密钥必填',
     textsOf(formTree).includes('请填写 API 密钥'), true)
+}
+
+// 图片能力要真实经过 UI 勾选、JSON 请求、BalanceBook 白名单、DSH 配置编辑器。
+{
+  const renderPanel = () => {
+    resetHooks()
+    return panel.component({ t: panelInject.t, locale: panelInject.locale })
+  }
+  const findElement = (tree, predicate) => {
+    let found
+    walkTree(tree, (node) => { if (predicate(node)) found = node })
+    return found
+  }
+  const button = (tree, label) => findElement(tree,
+    (node) => node?.type === 'button' && node.children?.includes(label))
+  const imageCheckbox = (tree) => {
+    const label = findElement(tree, (node) => node?.type === 'label' && node.children?.includes('图片'))
+    return findElement(label, (node) => node?.type === 'input' && node.props?.type === 'checkbox')
+  }
+  // Close the credential-reuse test's form before editing a saved site.
+  button(renderPanel(), '取消')?.props?.onClick?.()
+  const site = { ...usdSite(), id: 'vision-relay', label: 'Vision Relay',
+    models: [{ id: 'vision-model', image: false, input: ['text'] }] }
+  let page = await renderSupplierPage({ sites: [site], discovered: [] })
+  for (const [enabled, saveLabel] of [[true, '保存并同步'], [false, '保存'], [true, '保存']]) {
+    button(page, '编辑')?.props?.onClick?.()
+    let form = renderPanel()
+    const toggle = imageCheckbox(form)
+    check(`切换前图片勾选与上次保存一致 (${enabled})`, toggle?.props?.checked === !enabled)
+    toggle?.props?.onChange?.({ target: { checked: enabled } })
+    form = renderPanel()
+    check(`图片勾选切换为 ${enabled}`, imageCheckbox(form)?.props?.checked === enabled)
+    const before = supplierSaveRequests.length
+    button(form, saveLabel)?.props?.onClick?.()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    check(`${saveLabel} 产生供应商提交`, supplierSaveRequests.length === before + 1)
+    const payload = supplierSaveRequests.at(-1)
+    const expectedInput = enabled ? ['text', 'image'] : ['text']
+    check(`图片开关 ${enabled} 明确进入请求`, payload?.site?.models?.[0]?.image === enabled)
+    check(`图片输入 ${enabled} 明确进入请求`,
+      JSON.stringify(payload?.site?.models?.[0]?.input) === JSON.stringify(expectedInput))
+    check('只改图片能力也触发同步', payload?.sync === true)
+    if (payload?.site) {
+      const saved = new BalanceBook({}).upsertSite(payload.site)
+      let nativeConfig
+      const result = await syncProviderToDsh({ site: saved, ctx: {
+        get(name) {
+          if (name !== 'configEditor') return undefined
+          return {
+            configuration: () => [{ entry: { options: { id: 'llm-pi-ai' } }, override: { providers: {} } }],
+            async edit(entry, change) { nativeConfig = change({ providers: {} }) },
+          }
+        },
+      } })
+      check(`UI 图片设置 ${enabled} 完整同步链路成功`, result.ok === true)
+      check(`DSH 配置 input 与 UI 图片设置 ${enabled} 一致`,
+        JSON.stringify(nativeConfig?.providers?.['vision-relay']?.models?.[0]?.input) === JSON.stringify(expectedInput))
+      balanceResponse = { sites: [saved], discovered: [] }
+    }
+    page = await renderSupplierPage(balanceResponse)
+  }
+
+  // Legacy record with unknown image capability: UI defaults the checkbox on,
+  // but the old route had no input declaration and DSH's custom-model default is
+  // text-only. Saving must detect the unknown -> explicit image transition and sync.
+  page = await renderSupplierPage({ sites: [{ ...site, models: [{ id: 'vision-model' }] }], discovered: [] })
+  button(page, '编辑')?.props?.onClick?.()
+  let unknownForm = renderPanel()
+  check('未知历史能力沿用界面默认图片勾选', imageCheckbox(unknownForm)?.props?.checked === true)
+  let saveCount = supplierSaveRequests.length
+  button(unknownForm, '保存')?.props?.onClick?.()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  check('未知能力变为显式图片时触发同步', supplierSaveRequests.length === saveCount + 1)
+  check('未知能力显式图片请求写 input',
+    JSON.stringify(supplierSaveRequests.at(-1)?.site?.models?.[0]?.input) === JSON.stringify(['text', 'image']))
+  check('未知能力显式图片请求 sync=true', supplierSaveRequests.at(-1)?.sync === true)
+
+  // Conflicting stale fields: image=false overrides a legacy input array that
+  // still lists image; save must clean the route and sync the resulting text-only state.
+  page = await renderSupplierPage({
+    sites: [{ ...site, models: [{ id: 'vision-model', image: false, input: ['text', 'image'] }] }],
+    discovered: [],
+  })
+  button(page, '编辑')?.props?.onClick?.()
+  const conflictForm = renderPanel()
+  check('显式 image=false 覆盖陈旧 input 决定复选框', imageCheckbox(conflictForm)?.props?.checked === false)
+  saveCount = supplierSaveRequests.length
+  button(conflictForm, '保存')?.props?.onClick?.()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  check('清理陈旧 input 时触发同步', supplierSaveRequests.length === saveCount + 1)
+  check('清理陈旧 input 后仅声明文本',
+    JSON.stringify(supplierSaveRequests.at(-1)?.site?.models?.[0]?.input) === JSON.stringify(['text']))
+
+  // Legacy input-only records should reopen unchecked, not default to image=true.
+  page = await renderSupplierPage({ sites: [{ ...site, models: [{ id: 'vision-model', input: ['text'] }] }], discovered: [] })
+  button(page, '编辑')?.props?.onClick?.()
+  check('历史 input 纯文本记录重新编辑时不显示已启用图片', imageCheckbox(renderPanel())?.props?.checked === false)
+  button(renderPanel(), '取消')?.props?.onClick?.()
 }
 
 // —— 订阅额度页：窗口百分比、模型拆分与档位 ——

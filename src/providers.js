@@ -356,6 +356,25 @@ function numberOrUndefined(value) {
  */
 export function findCatalogDir({ home } = {}) {
   const candidates = []
+  const root = home ?? process.env.DSH_HOME ?? join(homedirPath(), '.dsh')
+  const rel = 'node_modules/@earendil-works/pi-ai/dist/providers/data'
+  /**
+   * DSH 0.3 bundles its own pi-ai 1.9 catalog at the DSH installation root.
+   * Older plugin code checked only the profile's shared node_modules, where a
+   * stale npx pi-ai (0.85.1) may remain and advertise model IDs removed by the
+   * running DSH. Sync could then omit api/baseURL for a model DSH no longer knows,
+   * and strict route validation rejects it ("model ... needs an api").
+   *
+   * DSH_INSTALL_DIR points at <dsh>/node_modules/@deepseek-ai/dsh, so two parent
+   * directories reach <dsh>/node_modules. Prefer this runtime-matched catalog over
+   * plugin-local/profile caches; retain old locations as fallbacks for older hosts.
+   */
+  const installDir = process.env.DSH_INSTALL_DIR
+  if (typeof installDir === 'string' && installDir !== '') {
+    candidates.push(join(dirname(dirname(installDir)), '@earendil-works/pi-ai/dist/providers/data'))
+  }
+  // The active DSH catalog is authoritative. Only use a package-local copy if the
+  // runtime did not expose its installation path or has no bundled pi-ai catalog.
   try {
     const requireFn = createRequire(import.meta.url)
     for (const spec of ['@earendil-works/pi-ai/package.json', 'pi-ai/package.json']) {
@@ -366,8 +385,6 @@ export function findCatalogDir({ home } = {}) {
     }
   } catch { /* 无 createRequire */ }
 
-  const root = home ?? process.env.DSH_HOME ?? join(homedirPath(), '.dsh')
-  const rel = 'node_modules/@earendil-works/pi-ai/dist/providers/data'
   // pnpm 把多数组依赖提升到 `profiles/node_modules`（所有 profile 共用）。
   // 开发时用 `link:` 装的插件按 realpath 解析，上面第 1 步（从插件目录
   // require）会失败，所以这里必须显式看一眼共享位置。

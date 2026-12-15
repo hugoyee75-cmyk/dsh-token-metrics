@@ -61,7 +61,7 @@ export const name = 'dsh-token-metrics'
  * selfReload 在激活前会拿它和「期望版本」比对，确保替换上去的确实是新代码，
  * 而不是缓存里的旧对象。因此这个值必须跟着 package.json 一起更新。
  */
-export const version = '0.4.5'
+export const version = '0.4.6'
 
 /** 本包目录（file:// URL，带尾斜杠），热重载与自更新用它定位文件。 */
 const PACKAGE_URL = new URL('./', import.meta.url).href
@@ -3194,21 +3194,29 @@ export function apply(ctx, rawConfig) {
         return server.register({
           kind: 'prefix',
           path: '/api/dsh-token-metrics',
-          handler: async (req, res) => {
+          /**
+           * DSH 0.2.2-rc.2 changed WebServer's default route auth from anonymous
+           * to required. Keep that explicit here: this API reads and mutates usage,
+           * supplier, credential-reference, and model configuration data.
+           *
+           * The admitted Peer is passed as the final handler argument. Require the
+           * local Owner principal as defense in depth; don't mark the route anonymous.
+           */
+          auth: 'required',
+          handler: async (req, res, peer) => {
+            if (!isOwnerPeer(peer)) {
+              sendJson(res, 403, { error: 'forbidden' })
+              return
+            }
             const url = new URL(req.url ?? '/', 'http://localhost')
             /**
-             * 自救路由：**不受门卫保护**。
+             * Local self-recovery endpoints bypass this plugin's Origin guard, but
+             * they still pass DSH WebServer's required-auth admission and the Owner
+             * Peer check above. The exemption only avoids locking out local recovery
+             * if this additional plugin-specific source check has a bug.
              *
-             * 血的教训：曾把门卫套在所有路由上，一旦门卫逻辑本身出错，
-             * 连 /reload 也被 403 拒绝 —— 插件把自己锁死，只能重启 DSH
-             * 才能恢复。这类「恢复通路」必须豁免，否则任何门卫 bug 都会
-             * 让插件失去远程自救能力。
-             *
-             * 豁免的是只读的版本查询与重载/修复，不含任何密钥或配置读取：
-             *   GET  /version          —— 版本信息，无敏感内容
-             *   POST /reload           —— 重新加载本插件
-             *   POST /rebuild          —— 重算统计（只重建派生数据）
-             *   GET  /alerts           —— 通知列表（无密钥）
+             * These endpoints expose no keys or provider configuration: version,
+             * reload, rebuild and alerts only.
              */
             const SELF_RESCUE_PATHS = new Set([
               '/api/dsh-token-metrics/version',
@@ -4090,22 +4098,21 @@ async function resolveSiteKey(ctx, site) {
   return ''
 }
 
+/** DSH 0.3 WebServer passes the admitted Peer as the final handler argument. */
+export function isOwnerPeer(peer) {
+  return peer?.principal?.kind === 'owner'
+}
+
 /**
- * 判断请求是否来自 DSH 自己的页面（同源）。
+ * 判断额外的插件来源门卫是否允许请求（同源/回环地址）。
  *
- * **为什么必须自己查**：插件通过 `webServer.register({kind:'prefix'})` 挂路由，
- * 这条路径**不经过** DSH 对自家 API 的来源校验。实测（带恶意 Origin 的请求）：
- * DSH 自己的接口返回 401/403，插件接口返回 200 —— 也就是说，用户浏览器里
- * 随便打开一个恶意网页，就能跨站调用本插件：
+ * WebServer 负责 DSH 认证和 Owner Peer 准入；此检查是额外的来源防护，
+ * 不代替 auth: 'required'。例如禁止带跨站 Fetch Metadata 的请求，防止
+ * 即使浏览器有已认证 Cookie，也被恶意网页跨站触发副作用接口。
  *
- *   · `/supplier/models` 接受任意 baseUrl + 已存站点 id，会把用户的 API Key
- *     发给攻击者指定的地址（等于偷密钥）
- *   · 可以改模型配置，把流量转到别人的服务器
- *   · 可以触发更新或重算
- *
- * 所以这里补一道独立门卫，只认三种「确定来自本机页面」的请求：
- *   1. 没有 Origin、没有 Sec-Fetch-Site —— 非浏览器发起的同机请求
- *      （curl 也属于这类，但它拿不到用户的浏览器上下文，风险远低于跨站网页）
+ * 只认三种「确定来自本机页面」的请求：
+ *   1. 没有 Origin、没有 Sec-Fetch-Site —— 非浏览器发起的同机请求；
+ *      它仍需通过 WebServer Owner 认证
  *   2. Sec-Fetch-Site 为 same-origin / same-site / none
  *   3. Origin 的 hostname 是回环地址（127.0.0.1 / localhost / ::1）
  *

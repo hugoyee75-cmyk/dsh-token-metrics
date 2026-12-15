@@ -13,7 +13,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { collectProviderEndpoints, loadCatalogEndpoints, credentialConfigured } from '../src/providers.js'
+import { collectProviderEndpoints, findCatalogDir, loadCatalogEndpoints, credentialConfigured } from '../src/providers.js'
 
 const failures = []
 
@@ -193,8 +193,31 @@ const row = (id, providers, extra = {}) => ({
   }
 }
 
-//#region 凭据复用判定
+// DSH 0.3 bundles its runtime-matched pi-ai catalog under DSH_INSTALL_DIR's
+// node_modules. A stale profile-level catalog must not win model discovery/sync.
+{
+  const root = mkdtempSync(join(tmpdir(), 'tm-dsh-catalog-'))
+  const previousInstallDir = process.env.DSH_INSTALL_DIR
+  try {
+    const installDir = join(root, 'app', 'dsh', 'node_modules', '@deepseek-ai', 'dsh')
+    const bundled = join(root, 'app', 'dsh', 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data')
+    const stale = join(root, 'home', 'profiles', 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data')
+    mkdirSync(installDir, { recursive: true })
+    mkdirSync(bundled, { recursive: true })
+    mkdirSync(stale, { recursive: true })
+    writeFileSync(join(bundled, 'catalog.json'), '{}')
+    writeFileSync(join(stale, 'catalog.json'), '{}')
+    process.env.DSH_INSTALL_DIR = installDir
+    check('DSH 自带模型目录优先于陈旧 profile 目录',
+      findCatalogDir({ home: join(root, 'home') }), bundled)
+  } finally {
+    if (previousInstallDir === undefined) delete process.env.DSH_INSTALL_DIR
+    else process.env.DSH_INSTALL_DIR = previousInstallDir
+    rmSync(root, { recursive: true, force: true })
+  }
+}
 
+//#region 凭据复用判定
 {
   const configured = { describe: async (name) => ({ configured: name === 'OPENCODE_GO_API_KEY' }) }
   check('已配置的凭据', await credentialConfigured(configured, 'OPENCODE_GO_API_KEY'), true)

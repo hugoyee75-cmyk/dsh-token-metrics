@@ -9509,6 +9509,15 @@ function formatMoneyText(value) {
         ),
       ))
 
+      /** Checkbox state, including legacy/native input-only records. */
+      function modelSupportsImages(model) {
+        if (typeof model.image === 'boolean') return model.image
+        if (typeof model.supportsImages === 'boolean') return model.supportsImages
+        if (Array.isArray(model.input) && model.input.length > 0) return model.input.includes('image')
+        // Keep the existing form default; collect() will now make it explicit.
+        return true
+      }
+
       const supplierModal = supplierForm === null ? null : (() => {
         const form = supplierForm
         const available = form.available ?? []
@@ -9580,7 +9589,7 @@ function formatMoneyText(value) {
                   thinkingLevels: endpointLevels ?? cap?.thinkingLevels ?? [],
                   // 端点显式给了推理标记时以它为准
                   reasoning: model.reasoning === true || cap?.reasoning === true,
-                  image: cap?.input === undefined ? true : cap.input.includes('image'),
+                  image: modelSupportsImages({ ...model, input: model.input ?? cap?.input }),
                 }
               })()],
           }
@@ -10216,8 +10225,8 @@ function formatMoneyText(value) {
                           h('label', { className: 'tu-checkrow' },
                             h('input', {
                               type: 'checkbox', className: 'tu-checkbox',
-                              checked: active.image !== false,
-                              onChange: () => patch({ image: active.image === false }),
+                              checked: modelSupportsImages(active),
+                              onChange: () => patch({ image: !modelSupportsImages(active) }),
                             }),
                             t('supplier.attachImage'),
                           ),
@@ -10253,17 +10262,40 @@ function formatMoneyText(value) {
                    * 「保存」原本只写本地、不同步 DSH —— 于是用户在弹窗里
                    * 移除了模型，点保存后 DSH 里仍然保留，看起来像「移除没同步」。
                    *
-                   * 现在：只要模型集合与已保存的版本不同，就自动带上同步。
+                   * 模型集合或能力参数与已保存的版本不同，都要带上同步。
                    * 其它字段（名称/地址）仍遵循「保存只存本地」的原语义，
                    * 避免用户只想改个显示名却意外动了 DSH 配置。
                    */
                   const next = collect()
                   const prevSite = (balanceState?.sites ?? []).find((x) => x.id === next.id)
-                  const prevModels = (prevSite?.models ?? []).map((m) => m.id).sort().join(',')
-                  const nextModels = (next.models ?? []).map((m) => m.id).sort().join(',')
+                  const modelSignature = (models, { submitted = false } = {}) => JSON.stringify((models ?? []).map((model) => {
+                    /**
+                     * Compare the actual saved DSH modality with what collect() will
+                     * submit. A legacy record with neither image nor input means the
+                     * DSH route inherited its default (text-only), while the form's
+                     * UI default is checked. Treat that as a real change so the
+                     * explicit ['text','image'] is synchronized instead of silently
+                     * remaining local-only. Also catch stale/conflicting input arrays.
+                     */
+                    const input = Array.isArray(model.input)
+                      ? [...new Set(model.input.filter((item) => item === 'text' || item === 'image'))]
+                      : submitted
+                        ? (modelSupportsImages(model) ? ['text', 'image'] : ['text'])
+                        : ['text']
+                    return {
+                      id: model.id,
+                      name: model.name ?? '',
+                      contextWindow: model.contextWindow ?? null,
+                      maxOutput: model.maxOutput ?? null,
+                      thinkingLevels: model.thinkingLevels ?? [],
+                      input,
+                    }
+                  }).sort((a, b) => a.id.localeCompare(b.id)))
+                  const prevModels = modelSignature(prevSite?.models)
+                  const nextModels = modelSignature(next.models, { submitted: true })
                   /**
                    * 触发同步的两种情况：
-                   *   · 编辑已有站点且模型集合变了（增/删模型都要同步）
+                   *   · 编辑已有站点且模型集合/能力变了（包括图片、容量和思考档位）
                    *   · **新增站点**（prevSite 不存在）且带了模型 —— 插件里配好的
                    *     模型本就该出现在 DSH 里，否则用户还得再点一次「保存并同步」，
                    *     容易漏。
@@ -10271,7 +10303,7 @@ function formatMoneyText(value) {
                    * 只改名称/地址不会触发，避免误动 DSH 配置。
                    */
                   const isNewSite = prevSite === undefined
-                  const modelsChanged = (isNewSite && nextModels !== '')
+                  const modelsChanged = (isNewSite && next.models.length > 0)
                     || (prevSite !== undefined && prevModels !== nextModels)
                   void saveSupplier(next, form.apiKey, modelsChanged)
                 },
@@ -10369,7 +10401,10 @@ function formatMoneyText(value) {
               ...(Array.isArray(model.thinkingLevels) && model.thinkingLevels.length > 0
                 ? { thinkingLevels: model.thinkingLevels }
                 : {}),
-              ...(model.image === false ? { input: ['text'] } : {}),
+              // Checkbox=true must not mean "inherit DSH default" (custom models
+              // default to text only). Send and persist both states explicitly.
+              image: modelSupportsImages(model),
+              input: modelSupportsImages(model) ? ['text', 'image'] : ['text'],
             })),
           }
         }

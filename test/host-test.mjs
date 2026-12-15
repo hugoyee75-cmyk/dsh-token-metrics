@@ -22,6 +22,13 @@ const listeners = new Map()
 const effects = []
 const info = []
 const warnings = []
+const registeredWebRoutes = []
+const fakeWebServer = {
+  register(route) {
+    registeredWebRoutes.push(route)
+    return () => {}
+  },
+}
 
 const fakeCtx = {
   logger: {
@@ -40,12 +47,11 @@ const fakeCtx = {
     return () => {}
   },
   inject(deps, callback) {
-    // sessionPersistence 就绪回调要执行，否则回扫永远不跑；
-    // webServer 在测试里不存在，其分支会因 undefined 而跳过。
+    // sessionPersistence 就绪回调要执行，否则回扫永远不跑。
     if (typeof deps === 'function') return () => {}
     callback({
       sessionPersistence: fakePersistence,
-      webServer: undefined,
+      webServer: fakeWebServer,
       effect: (fn) => { fn(); return () => {} },
     })
     return () => {}
@@ -223,6 +229,27 @@ const failures = []
 function check(label, actual, expected) {
   if (actual !== expected) failures.push(`${label}: 期望 ${expected}，实际 ${actual}`)
 }
+
+// DSH 0.3 defaults WebServer routes to authenticated access. The plugin explicitly
+// requires auth and performs an Owner check before dispatching any API operation.
+const metricsRoute = registeredWebRoutes.find((route) => route.path === '/api/dsh-token-metrics')
+check('统计 API 显式要求认证', metricsRoute?.auth, 'required')
+function fakeResponse() {
+  return {
+    status: 0,
+    body: '',
+    writeHead(status) { this.status = status },
+    end(body) { this.body = String(body) },
+  }
+}
+const deniedResponse = fakeResponse()
+await metricsRoute.handler({ method: 'GET', url: '/api/dsh-token-metrics/version', headers: {} }, deniedResponse, undefined)
+check('没有已准入 Peer 的请求被拒绝', deniedResponse.status, 403)
+const ownerResponse = fakeResponse()
+await metricsRoute.handler({ method: 'GET', url: '/api/dsh-token-metrics/version', headers: {} }, ownerResponse,
+  { principal: { kind: 'owner' } })
+check('Owner Peer 可访问统计 API', ownerResponse.status, 200)
+check('Owner Peer 响应当前版本', JSON.parse(ownerResponse.body).version, '0.4.6')
 
 const storeFile = join(home, 'token-metrics', 'usage.json')
 check('数据文件已写出', existsSync(storeFile), true)

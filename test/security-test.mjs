@@ -10,7 +10,7 @@
  * 一直没被发现。这里直接单测门卫函数，不依赖真实 HTTP 服务。
  */
 
-import { isTrustedRequest } from '../index.js'
+import { isOwnerPeer, isTrustedRequest } from '../index.js'
 
 const failures = []
 function check(label, actual, expected) {
@@ -19,6 +19,13 @@ function check(label, actual, expected) {
 }
 
 const req = (headers) => ({ headers })
+
+// DSH 0.3 WebServer routes default to auth=required and pass the admitted Peer to
+// the handler. The plugin additionally restricts its sensitive API to the local Owner.
+check('Owner Peer 放行', isOwnerPeer({ principal: { kind: 'owner' } }), true)
+check('无 Peer 拒绝', isOwnerPeer(undefined), false)
+check('非 Owner Peer 拒绝', isOwnerPeer({ principal: { kind: 'other' } }), false)
+check('无 principal 的 Peer 拒绝', isOwnerPeer({}), false)
 
 // —— 必须拒绝：跨站浏览器请求 ——
 check('恶意 Origin 被拒', isTrustedRequest(req({ origin: 'https://evil.example.com' })), false)

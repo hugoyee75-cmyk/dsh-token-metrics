@@ -189,12 +189,15 @@ export function buildProviderConfig(site, { catalog } = {}) {
     } else if (model.reasoningEfforts !== undefined) {
       entry.reasoningEfforts = model.reasoningEfforts
     }
-    // 附件能力：pi-ai 的 input 数组声明模型接受哪些输入类型。
-    if (Array.isArray(model.input) && model.input.length > 0) {
-      entry.input = model.input
-    } else if (model.image === false) {
-      // 界面上「不支持图片」= 只接受文本
-      entry.input = ['text']
+    // Both states must be explicit. Omitting input for image=true inherits the
+    // catalog/default (text-only for custom models), it does NOT enable images.
+    // The form's checkbox overrides a possibly stale saved input list.
+    const images = typeof model.image === 'boolean' ? model.image : model.supportsImages
+    if (typeof images === 'boolean') {
+      entry.input = images ? ['text', 'image'] : ['text']
+    } else if (Array.isArray(model.input)) {
+      const input = [...new Set(model.input.filter((value) => value === 'text' || value === 'image'))]
+      if (input.length > 0) entry.input = input
     }
     return entry
   })

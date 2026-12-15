@@ -701,8 +701,14 @@ function sanitizeSite(input) {
               .filter((item) => item !== undefined)
             if (levels.length > 0) entry.thinkingLevels = levels
           }
-          // 附件能力：false 表示只接受文本
-          if (model.image === false) entry.image = false
+          // Keep both explicit checkbox states and native input modalities through
+          // save/load/status. Dropping true or input makes image support silently
+          // disappear before syncProviderToDsh receives the sanitized site.
+          if (typeof model.image === 'boolean') entry.image = model.image
+          if (Array.isArray(model.input)) {
+            const modalities = [...new Set(model.input.filter((value) => value === 'text' || value === 'image'))]
+            if (modalities.length > 0) entry.input = modalities
+          }
 
           // —— 字段来源标记 ——
           // 用户在界面上分不清「这个上下文窗口是我手填的还是自动识别来的」。

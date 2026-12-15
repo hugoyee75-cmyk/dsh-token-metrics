@@ -254,6 +254,27 @@ check('非字符串安全', normalizeBaseUrl(null), '')
   check('多余字段被丢弃', withModels.models[0].junk, undefined)
   check('keyEnv 被保留', withModels.keyEnv, 'MY_KEY')
 
+  const modalities = [
+    { id: 'vision', image: true, input: ['text', 'image'] },
+    { id: 'text', image: false, input: ['text'] },
+    { id: 'legacy-vision', input: ['image', 'invalid', 'text', 'image'] },
+    { id: 'legacy-text', input: ['text'] },
+    { id: 'unknown' },
+  ]
+  const modelPath = join(dir, 'modalities.json')
+  const modalityBook = new BalanceBook({})
+  modalityBook.upsertSite({ id: 'modalities', models: modalities })
+  modalityBook.saveTo(modelPath)
+  const persisted = new BalanceBook({}).loadFrom(modelPath).status().sites[0].models
+  check('图片开关 true 可持久化并返回前端', persisted[0].image, true)
+  check('图片开关 false 可持久化并返回前端', persisted[1].image, false)
+  check('图片 input 可持久化并返回前端', persisted[0].input, ['text', 'image'])
+  check('纯文本 input 可持久化并返回前端', persisted[1].input, ['text'])
+  check('历史 input 保留有效项并去重', persisted[2].input, ['image', 'text'])
+  check('历史纯文本 input 不丢失', persisted[3].input, ['text'])
+  check('未知图片能力不自动改成 true', persisted[4].image, undefined)
+  check('未知 input 不擅自增加覆盖', persisted[4].input, undefined)
+
   // 自定义协议值必须能存下来（否则同步时映射会丢）
   reloaded.upsertSite({
     id: 'wire-test', label: 'W', baseUrl: 'https://w.test/v1',

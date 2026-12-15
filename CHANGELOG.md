@@ -3,6 +3,36 @@
 本文件记录本项目的显著变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.6] - 2026-12-15
+
+修复新版 DSH 下的模型接入和图片能力同步。
+
+### 修复
+
+- **模型接入 API 适配 DSH 0.3**：新版 WebServer 路由默认要求认证；插件 API
+  显式声明 `auth: required`，并校验已准入的 Owner Peer，避免模型接入页在新版
+  DSH 上直接收到 401，同时不把供应商配置和凭据相关接口公开为匿名路由
+- **模型目录跟随当前 DSH**：优先读取 DSH 安装目录内置的 pi-ai 目录，不再误用
+  profile 中可能残留的旧 pi-ai 目录；避免已删除模型被误判为目录模型后省略
+  `api`/`baseURL`，导致新版 DSH strict provider 校验失败
+- **图片能力同步**：模型接入勾选图片后明确写入 DSH 原生模型配置
+  `input: ['text', 'image']`；关闭图片写入 `input: ['text']`。保存、BalanceBook
+  持久化、编辑回读和同步链路全部保留该能力，图片能力变更也会触发 DSH 同步
+- **兼容旧模型记录**：历史记录缺少图片字段或存在陈旧 `input` 时，保存会生成
+  明确的 modality 配置并清理冲突值，不再出现 UI 显示支持图片但 DSH 原生配置
+  仍为纯文本的情况
+
+### 验证
+
+- 当前 DSH `0.3.0-rc.1` 运行时验证：pi-ai 1.9 目录被正确选中，`opencode-go`
+  已移除模型不再被误判为目录已知模型
+- 当前 DSH 原生配置 schema 验证 `input: ['text','image']` 与 `input: ['text']`
+  均可接受
+- 全量 `npm run check` 通过，覆盖认证路由、目录优先级、模型 strict sync、
+  图片启用/禁用、旧记录回读和保存同步
+
+[0.4.6]: https://github.com/hugoyee75-cmyk/dsh-token-metrics/releases/tag/v0.4.6
+
 ## [0.4.5] - 2026-12-13
 
 修复 Node 26 大量会话帧下磁盘回扫解压退化为 O(N²)、阻塞启动的问题。

@@ -6,8 +6,9 @@
 
 import {
   findProviderEntry, buildProviderConfig, mergeProvider, diffProviders, removeProvider,
-  syncProviderToDsh, defaultKeyEnvName, DEFAULT_API,
+  catalogRoutePlan, syncProviderToDsh, defaultKeyEnvName, DEFAULT_API,
 } from '../src/sync.js'
+import { BalanceBook } from '../src/balance.js'
 
 const failures = []
 
@@ -87,6 +88,28 @@ function checkTrue(label, condition, detail = '') {
   // 在 `/go` 而不是 `/go/v1`，写死地址会让它们请求 `/go/v1/v1/messages`。
   check('目录内路由不写地址', known.baseURL, undefined)
   check('目录内路由仍写模型', known.models.map((m) => m.id), ['deepseek-v4.1-flash'])
+
+  // DSH 0.3 ships a new pi-ai catalog that removed opencode-go/hy3. A stale
+  // profile catalog may still list it; the active runtime catalog must win so
+  // sync keeps api/baseURL explicit for the removed model and strict validation can proceed.
+  const dsh19Catalog = {
+    'opencode-go': {
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      api: 'openai-completions',
+      modelIds: ['deepseek-v4.1-flash', 'hy4'],
+    },
+  }
+  const removedInActiveCatalog = catalogRoutePlan({
+    id: 'opencode-go', baseUrl: 'https://opencode.ai/zen/go/v1',
+    api: 'openai-completions', models: [{ id: 'hy3' }],
+  }, { catalog: dsh19Catalog })
+  check('新版目录已移除模型不得再判作目录已知', removedInActiveCatalog.allModelsKnown, false)
+  const removedModelConfig = buildProviderConfig({
+    id: 'opencode-go', baseUrl: 'https://opencode.ai/zen/go/v1',
+    api: 'openai-completions', models: [{ id: 'hy3' }],
+  }, { catalog: dsh19Catalog })
+  check('新版目录移除模型时显式写 api', removedModelConfig.api, 'openai-completions')
+  check('新版目录移除模型时显式保留地址', removedModelConfig.baseURL, 'https://opencode.ai/zen/go/v1')
 
   // 目录不认得的模型：必须写 api + 地址，否则 DSH strict 校验直接拒绝写入
   // （混合协议路由没有公共 api，model "x" needs an api）。
@@ -186,6 +209,28 @@ function checkTrue(label, condition, detail = '') {
     id: 'x', baseUrl: 'https://x', models: [{ id: 'm', image: false }],
   })
   check('仅文本模型声明 input', textOnly.models[0].input, ['text'])
+
+  const withImages = buildProviderConfig({
+    id: 'x', baseUrl: 'https://x', models: [{ id: 'm', image: true }],
+  })
+  check('启用图片明确声明 text + image', withImages.models[0].input, ['text', 'image'])
+  const unknownImages = buildProviderConfig({
+    id: 'x', baseUrl: 'https://x', models: [{ id: 'm' }],
+  })
+  check('未声明图片能力仍继承 DSH 目录默认值', unknownImages.models[0].input, undefined)
+  for (const enabled of [true, false]) {
+    const conflicting = buildProviderConfig({
+      id: 'x', baseUrl: 'https://x',
+      models: [{ id: 'm', image: enabled, input: enabled ? ['text'] : ['text', 'image'] }],
+    })
+    check(`显式 image=${enabled} 覆盖历史 input`, conflicting.models[0].input,
+      enabled ? ['text', 'image'] : ['text'])
+    const alias = buildProviderConfig({
+      id: 'x', baseUrl: 'https://x', models: [{ id: 'm', supportsImages: enabled }],
+    })
+    check(`旧 supportsImages=${enabled} 能同步`, alias.models[0].input,
+      enabled ? ['text', 'image'] : ['text'])
+  }
 }
 
 //#endregion
@@ -276,6 +321,23 @@ function checkTrue(label, condition, detail = '') {
     check('无密钥时仍成功', result.ok, true)
     check('无密钥时不写凭据', calls.set.length, 0)
     check('自动生成引用名', result.keyEnv, defaultKeyEnvName('relay2'))
+  }
+
+  // Host supplier/sync first sanitizes the site in BalanceBook, then passes that
+  // saved object to syncProviderToDsh. Test this actual chain, not only the mapper.
+  for (const enabled of [true, false]) {
+    const book = new BalanceBook({})
+    const site = book.upsertSite({
+      id: 'vision-relay', baseUrl: 'https://vision.test/v1',
+      models: [{ id: 'vision-model', image: enabled, input: enabled ? ['text', 'image'] : ['text'] }],
+    })
+    const { ctx, calls } = makeCtx()
+    const result = await syncProviderToDsh({ ctx, site })
+    check(`图片能力 ${enabled} 经过白名单后同步成功`, result.ok, true)
+    check(`图片能力 ${enabled} 写入 DSH 原生配置`,
+      calls.edited[0]?.providers?.['vision-relay']?.models?.[0]?.input,
+      enabled ? ['text', 'image'] : ['text'])
+    check(`图片能力 ${enabled} 返回页面仍保留`, book.status().sites[0].models[0].image, enabled)
   }
 
   // 没有 configEditor：明确拒绝
