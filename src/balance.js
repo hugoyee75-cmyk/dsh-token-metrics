@@ -280,19 +280,27 @@ export async function probeBalance({ baseUrl, apiKey, fetchImpl, signal, timeout
  *
  * @returns {Promise<{ok:boolean, models?:Array<{id:string,name?:string}>, error?:string}>}
  */
-export async function discoverModels({ baseUrl, apiKey, fetchImpl, signal, timeoutMs = 12_000 }) {
+export async function discoverModels({ baseUrl, apiKey, api, fetchImpl, signal, timeoutMs = 12_000 }) {
   const base = normalizeBaseUrl(baseUrl)
   if (base === '') return { ok: false, error: '没有填写站点地址' }
   const doFetch = fetchImpl ?? globalThis.fetch
   if (typeof doFetch !== 'function') return { ok: false, error: '当前环境没有 fetch' }
 
+  const isGemini = api === 'google-generative-ai'
   const headers = { accept: 'application/json', 'user-agent': 'dsh-token-metrics' }
-  if (typeof apiKey === 'string' && apiKey !== '') headers.authorization = `Bearer ${apiKey}`
+  if (typeof apiKey === 'string' && apiKey !== '') {
+    if (isGemini) {
+      headers['x-goog-api-key'] = apiKey
+    } else {
+      headers.authorization = `Bearer ${apiKey}`
+    }
+  }
 
   const controller = typeof AbortController === 'function' ? new AbortController() : undefined
   const timer = controller === undefined ? undefined : setTimeout(() => controller.abort(), timeoutMs)
   try {
     // 有些网关的模型列表带 /v1 前缀，有些不带；两种都试一次。
+    // Gemini 的 baseURL 通常已带版本（如 /v1beta），按 DSH 约定走 /models?pageSize=1000。
     //
     // 失败原因要分类返回：笼统的一句「获取失败」
     // 让用户不知道该改地址、换密钥还是稍后重试。这里区分四类：
@@ -300,7 +308,9 @@ export async function discoverModels({ baseUrl, apiKey, fetchImpl, signal, timeo
     //   unauthorized    401/403             → 密钥不对或没有权限
     //   bad-status      其它 HTTP 状态码     → 上游故障
     //   invalid-response 响应不是预期的 JSON 结构 → 不是标准 OpenAI 兼容接口
-    const candidates = [`${base}/v1/models`, `${base}/models`]
+    const candidates = isGemini
+      ? [`${base}/models?pageSize=1000`, `${base}/v1beta/models?pageSize=1000`]
+      : [`${base}/v1/models`, `${base}/models`]
     let lastKind = ''
     let lastDetail = ''
     for (const url of candidates) {
@@ -322,7 +332,7 @@ export async function discoverModels({ baseUrl, apiKey, fetchImpl, signal, timeo
           continue
         }
         const body = await response.json().catch(() => undefined)
-        const models = normalizeModelList(body)
+        const models = normalizeModelList(body, { api })
         if (models.length === 0) {
           lastKind = 'invalid-response'
           lastDetail = '返回里没有可识别的模型列表'
@@ -353,7 +363,7 @@ export async function discoverModels({ baseUrl, apiKey, fetchImpl, signal, timeo
  *  - `{ models: [{ id }] }`
  *  - 富信息对象：`{ data: [{ id, name, context_length, max_output_tokens }] }`
  */
-export function normalizeModelList(body) {
+export function normalizeModelList(body, { api } = {}) {
   const raw = Array.isArray(body)
     ? body
     : Array.isArray(body?.data)
@@ -363,11 +373,21 @@ export function normalizeModelList(body) {
         : []
   const out = []
   const seen = new Set()
+  const isGemini = api === 'google-generative-ai'
   for (const entry of raw) {
+    if (typeof entry === 'object' && entry !== null
+      && Array.isArray(entry.supportedGenerationMethods)
+      && !entry.supportedGenerationMethods.includes('generateContent')) {
+      continue
+    }
     // 条目可能是字符串，也可能是对象
-    const id = typeof entry === 'string'
+    let id = typeof entry === 'string'
       ? entry
       : String(entry?.id ?? entry?.model ?? entry?.name ?? '')
+    if ((isGemini || (typeof entry === 'object' && entry !== null && entry.id === undefined && entry.model === undefined))
+      && id.startsWith('models/')) {
+      id = id.slice('models/'.length)
+    }
     if (id === '' || seen.has(id)) continue
     seen.add(id)
     const model = { id }
@@ -377,9 +397,9 @@ export function normalizeModelList(body) {
     if (typeof name === 'string' && name !== '' && name !== id) model.name = name
     // 顺带带上容量信息（有的网关会给）
     if (typeof entry === 'object' && entry !== null) {
-      const context = Number(entry.context_length ?? entry.contextWindow ?? entry.max_input_tokens)
+      const context = Number(entry.context_length ?? entry.contextWindow ?? entry.max_input_tokens ?? entry.inputTokenLimit)
       if (Number.isFinite(context) && context > 0) model.contextWindow = context
-      const maxOut = Number(entry.max_output_tokens ?? entry.maxTokens ?? entry.max_tokens)
+      const maxOut = Number(entry.max_output_tokens ?? entry.maxTokens ?? entry.max_tokens ?? entry.outputTokenLimit)
       if (Number.isFinite(maxOut) && maxOut > 0) model.maxOutput = maxOut
 
       /**
@@ -655,7 +675,7 @@ function sanitizeSite(input) {
     keyRef: typeof input?.keyRef === 'string' ? input.keyRef : '',
     // 密钥环境变量名（引用，不是密钥本身）。同步到 DSH 时要写进 apiKeyEnv。
     keyEnv: typeof input?.keyEnv === 'string' ? input.keyEnv : '',
-    // 上游协议：openai-completions / openai-responses / anthropic-messages。
+    // 上游协议：openai-completions / openai-responses / anthropic-messages / google-generative-ai。
     // 同步到 DSH 时会写进 provider 的 api 字段，选错请求格式就不对。
     api: typeof input?.api === 'string' && input.api !== '' ? input.api : 'openai-completions',
     // 余额接口类型：auto / sub2api / newapi / oneapi / none。

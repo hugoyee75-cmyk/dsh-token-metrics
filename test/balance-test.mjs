@@ -452,6 +452,51 @@ check('非字符串安全', normalizeBaseUrl(null), '')
   }
 }
 
+// Gemini (google-generative-ai) 模型列表拉取与解析
+{
+  let seenUrl = ''
+  let seenHeaders = {}
+  const result = await discoverModels({
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    apiKey: 'AIza-test-key',
+    api: 'google-generative-ai',
+    fetchImpl: async (url, init) => {
+      seenUrl = url
+      seenHeaders = init?.headers ?? {}
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          models: [
+            {
+              name: 'models/gemini-2.5-pro',
+              displayName: 'Gemini 2.5 Pro',
+              inputTokenLimit: 1048576,
+              outputTokenLimit: 65536,
+              supportedGenerationMethods: ['generateContent', 'countTokens'],
+            },
+            {
+              name: 'models/text-embedding-004',
+              displayName: 'Text Embedding 004',
+              inputTokenLimit: 2048,
+              supportedGenerationMethods: ['embedContent'],
+            },
+          ],
+        }),
+      }
+    },
+  })
+  check('Gemini 走 /models?pageSize=1000', seenUrl, 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000')
+  check('Gemini 使用 x-goog-api-key 请求头', seenHeaders['x-goog-api-key'], 'AIza-test-key')
+  check('Gemini 不发送 Bearer 鉴权', seenHeaders.authorization, undefined)
+  check('Gemini 拉取成功', result.ok, true)
+  check('Gemini 过滤非 generateContent 模型', result.models.length, 1)
+  check('Gemini 去掉 models/ 前缀', result.models[0].id, 'gemini-2.5-pro')
+  check('Gemini 提取 displayName', result.models[0].name, 'Gemini 2.5 Pro')
+  check('Gemini 提取 inputTokenLimit', result.models[0].contextWindow, 1048576)
+  check('Gemini 提取 outputTokenLimit', result.models[0].maxOutput, 65536)
+}
+
 //#endregion
 
 if (failures.length > 0) {

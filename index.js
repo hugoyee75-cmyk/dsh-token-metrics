@@ -3434,7 +3434,8 @@ export function apply(ctx, rawConfig) {
                     apiKey = await resolveSiteKey(ctx, { id, keyEnv: discoveredKeyEnv(ctx, id) })
                   }
                 }
-                sendJson(res, 200, await discoverModels({ baseUrl, apiKey, fetchImpl: globalThis.fetch }))
+                const api = typeof body.api === 'string' ? body.api : ''
+                sendJson(res, 200, await discoverModels({ baseUrl, apiKey, api, fetchImpl: globalThis.fetch }))
               } catch (error) {
                 sendJson(res, 400, { error: error?.message ?? String(error) })
               }

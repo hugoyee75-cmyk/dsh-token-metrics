@@ -152,7 +152,7 @@ window.__ModuleLoader__.load({
     // ═══ 国际主流 ═══
     { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', api: 'openai-completions', balance: 'admin', keyHint: 'sk- 开头；查用量需 sk-admin- 组织密钥' },
     { id: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com/v1', api: 'anthropic-messages', balance: 'no', keyHint: 'sk-ant- 开头' },
-    { id: 'gemini', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', api: 'openai-completions', balance: 'no', keyHint: 'Google AI Studio 的 key' },
+    { id: 'gemini', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', api: 'google-generative-ai', balance: 'no', keyHint: 'Google AI Studio 的 key' },
     { id: 'xai', label: 'xAI (Grok)', baseUrl: 'https://api.x.ai/v1', api: 'openai-completions', balance: 'no' },
     { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', api: 'openai-completions', balance: 'no' },
     { id: 'mistral', label: 'Mistral', baseUrl: 'https://api.mistral.ai/v1', api: 'openai-completions', balance: 'no' },
@@ -358,6 +358,7 @@ window.__ModuleLoader__.load({
       'api.openai-completions': 'OpenAI Chat Completions',
       'api.openai-responses': 'OpenAI Responses',
       'api.anthropic-messages': 'Anthropic Messages',
+      'api.google-generative-ai': 'Gemini API',
       'supplier.fetchModels': '获取列表',
       'supplier.fetching': '获取中…',
       'supplier.modelList': '该服务的模型',
@@ -899,6 +900,7 @@ window.__ModuleLoader__.load({
       'api.openai-completions': 'OpenAI Chat Completions',
       'api.openai-responses': 'OpenAI Responses',
       'api.anthropic-messages': 'Anthropic Messages',
+      'api.google-generative-ai': 'Gemini API',
       'supplier.fetchModels': 'Fetch list',
       'supplier.fetching': 'Fetching…',
       'supplier.modelList': 'Models offered',
@@ -7819,7 +7821,7 @@ function formatMoneyText(value) {
        * 反查该 provider 的 `apiKeyEnv` 去凭据服务取 key（凭据复用）。让请求
        * 指定「用哪条凭据」等于开放任意凭据读取，所以这一层不提供该能力。
        */
-      const fetchSupplierModels = useCallback(async (baseUrl, apiKey, id) => {
+      const fetchSupplierModels = useCallback(async (baseUrl, apiKey, id, api) => {
         setSupplierBusy('models')
         // 表单是覆盖层，页面级提示会被盖住：失败时同时写一份进表单。
         const fail = (text) => {
@@ -7833,7 +7835,7 @@ function formatMoneyText(value) {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/json' },
             credentials: 'same-origin',
-            body: JSON.stringify({ baseUrl, apiKey, id }),
+            body: JSON.stringify({ baseUrl, apiKey, id, api }),
           })
           const body = await response.json().catch(() => ({}))
           if (body.ok === true && Array.isArray(body.models)) {
@@ -9535,6 +9537,7 @@ function formatMoneyText(value) {
           { id: 'openai-completions', labelKey: 'api.openai-completions' },
           { id: 'openai-responses', labelKey: 'api.openai-responses' },
           { id: 'anthropic-messages', labelKey: 'api.anthropic-messages' },
+          { id: 'google-generative-ai', labelKey: 'api.google-generative-ai' },
         ]
         // DSH 的思考等级全集（取自 pi-ai 的 EXTENDED_THINKING_LEVELS）。
         // 注意 xhigh / max 必须在 reasoningEfforts 里显式出现才算支持。
@@ -9840,7 +9843,7 @@ function formatMoneyText(value) {
                     type: 'button',
                     className: 'tu-btn tu-btn-ghost',
                     disabled: supplierBusy === 'models' || form.baseUrl === '',
-                    onClick: () => { void fetchSupplierModels(form.baseUrl, form.apiKey, form.id) },
+                    onClick: () => { void fetchSupplierModels(form.baseUrl, form.apiKey, form.id, form.api) },
                   }, supplierBusy === 'models' ? t('supplier.fetching') : t('supplier.fetchModels')),
                 ),
               ),
