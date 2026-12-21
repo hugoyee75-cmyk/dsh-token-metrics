@@ -160,6 +160,15 @@ function checkTrue(label, condition, detail = '') {
   }, { catalog: knownCatalog })
   check('目录外路由写 api', unknown.api, 'anthropic-messages')
 
+  // Gemini 协议路由：写入 google-generative-ai
+  const geminiCfg = buildProviderConfig({
+    id: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    api: 'google-generative-ai', keyEnv: 'GEMINI_API_KEY',
+    models: [{ id: 'gemini-2.5-pro' }],
+  }, { catalog: knownCatalog })
+  check('Gemini 路由写 google-generative-ai', geminiCfg.api, 'google-generative-ai')
+  check('Gemini 路由保留 v1beta baseURL', geminiCfg.baseURL, 'https://generativelanguage.googleapis.com/v1beta')
+
   // 没有 keyEnv 时不写该字段（让路由保持无密钥状态，而不是写个空串）
   const noKey = buildProviderConfig({ id: 'x', baseUrl: 'https://x' })
   check('无 keyEnv 时不写该字段', noKey.apiKeyEnv, undefined)
