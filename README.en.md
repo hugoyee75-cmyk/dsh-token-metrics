@@ -46,6 +46,8 @@ provider-balance management.
 **Model access**
 
 - 35 service presets, China-first, filling in URL and protocol on selection
+- Four wire formats — OpenAI Chat Completions / Responses, Anthropic Messages,
+  and Google Gemini API — with model discovery following the selected protocol
 - Provider balances and quotas: Sub2API / new-api / one-api gateways plus eleven
   official platforms
 - Capabilities auto-detected from pi-ai's model catalog (1241 models): context
@@ -423,6 +425,12 @@ balances, available models, and one-click sync into the DSH model config.
 
 Pick a **service** first — the URL and protocol fill in automatically, which avoids
 the classic mistake of pairing an Anthropic URL with the OpenAI protocol.
+
+The interface format supports `openai-completions`, `openai-responses`,
+`anthropic-messages`, and `google-generative-ai`. Google Gemini defaults to its
+native Gemini API protocol: model discovery calls
+`GET {baseURL}/models?pageSize=1000` with the `x-goog-api-key` header, while
+the other protocols keep using Bearer authentication.
 
 **35 presets**, ordered China → international → custom:
 

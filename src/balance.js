@@ -272,27 +272,35 @@ export async function probeBalance({ baseUrl, apiKey, fetchImpl, signal, timeout
 /**
  * 从站点拉取可用模型列表。
  *
- * 走 OpenAI 兼容的 `GET {baseURL}/models`：这是所有中转站的通行做法，
+ * 默认走 OpenAI 兼容的 `GET {baseURL}/models`：这是所有中转站的通行做法，
  * 响应形如 `{ data: [{ id, created, owned_by }] }`，也有网关返回数组或
- * `{ models: [...] }`。这里对三种形态都做兼容。
+ * `{ models: [...] }`。Google Gemini 的原生协议使用
+ * `GET {baseURL}/models?pageSize=1000` 和 `x-goog-api-key`，响应是
+ * `{ models: [{ name, displayName, inputTokenLimit, outputTokenLimit,
+ * supportedGenerationMethods }] }`；由 `normalizeGeminiModelList()` 单独解析。
  *
  * 拉取失败不抛异常——模型列表是给用户勾选的辅助信息，拿不到就让他手填。
  *
  * @returns {Promise<{ok:boolean, models?:Array<{id:string,name?:string}>, error?:string}>}
  */
-export async function discoverModels({ baseUrl, apiKey, fetchImpl, signal, timeoutMs = 12_000 }) {
+export async function discoverModels({ baseUrl, apiKey, api, fetchImpl, signal, timeoutMs = 12_000 }) {
   const base = normalizeBaseUrl(baseUrl)
   if (base === '') return { ok: false, error: '没有填写站点地址' }
   const doFetch = fetchImpl ?? globalThis.fetch
   if (typeof doFetch !== 'function') return { ok: false, error: '当前环境没有 fetch' }
 
+  const isGemini = api === 'google-generative-ai'
   const headers = { accept: 'application/json', 'user-agent': 'dsh-token-metrics' }
-  if (typeof apiKey === 'string' && apiKey !== '') headers.authorization = `Bearer ${apiKey}`
+  if (typeof apiKey === 'string' && apiKey !== '') {
+    if (isGemini) headers['x-goog-api-key'] = apiKey
+    else headers.authorization = `Bearer ${apiKey}`
+  }
 
   const controller = typeof AbortController === 'function' ? new AbortController() : undefined
   const timer = controller === undefined ? undefined : setTimeout(() => controller.abort(), timeoutMs)
   try {
-    // 有些网关的模型列表带 /v1 前缀，有些不带；两种都试一次。
+    // OpenAI 兼容网关的模型列表有些带 /v1 前缀，有些不带；两种都试一次。
+    // Gemini 原生列表固定挂在 baseURL（通常是 /v1beta）下的 /models。
     //
     // 失败原因要分类返回：笼统的一句「获取失败」
     // 让用户不知道该改地址、换密钥还是稍后重试。这里区分四类：
@@ -300,7 +308,9 @@ export async function discoverModels({ baseUrl, apiKey, fetchImpl, signal, timeo
     //   unauthorized    401/403             → 密钥不对或没有权限
     //   bad-status      其它 HTTP 状态码     → 上游故障
     //   invalid-response 响应不是预期的 JSON 结构 → 不是标准 OpenAI 兼容接口
-    const candidates = [`${base}/v1/models`, `${base}/models`]
+    const candidates = isGemini
+      ? [`${base}/models?pageSize=1000`]
+      : [`${base}/v1/models`, `${base}/models`]
     let lastKind = ''
     let lastDetail = ''
     for (const url of candidates) {
@@ -322,7 +332,7 @@ export async function discoverModels({ baseUrl, apiKey, fetchImpl, signal, timeo
           continue
         }
         const body = await response.json().catch(() => undefined)
-        const models = normalizeModelList(body)
+        const models = isGemini ? normalizeGeminiModelList(body) : normalizeModelList(body)
         if (models.length === 0) {
           lastKind = 'invalid-response'
           lastDetail = '返回里没有可识别的模型列表'
@@ -342,6 +352,46 @@ export async function discoverModels({ baseUrl, apiKey, fetchImpl, signal, timeo
   } finally {
     if (timer !== undefined) clearTimeout(timer)
   }
+}
+
+/**
+ * 归一化 Google Gemini 原生 `/models` 响应。
+ *
+ * Gemini 的模型条目形如：
+ *   {
+ *     name: 'models/gemini-2.5-pro',
+ *     displayName: 'Gemini 2.5 Pro',
+ *     inputTokenLimit: 1048576,
+ *     outputTokenLimit: 65536,
+ *     supportedGenerationMethods: ['generateContent', 'countTokens'],
+ *   }
+ *
+ * 只保留支持 generateContent 的模型，去掉 `models/` 前缀，并映射容量字段
+ * 到插件/DSH 使用的 `contextWindow` 与 `maxOutput`。
+ */
+export function normalizeGeminiModelList(body) {
+  const raw = Array.isArray(body?.models) ? body.models : []
+  const out = []
+  const seen = new Set()
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== 'object') continue
+    const methods = entry.supportedGenerationMethods
+    if (!Array.isArray(methods) || !methods.includes('generateContent')) continue
+    const rawId = entry.name ?? entry.id ?? entry.model
+    if (typeof rawId !== 'string' || rawId === '') continue
+    const id = rawId.replace(/^models\//, '')
+    if (id === '' || seen.has(id)) continue
+    seen.add(id)
+    const model = { id }
+    const nodeName = entry.displayName ?? entry.display_name
+    if (typeof nodeName === 'string' && nodeName !== '' && nodeName !== id) model.name = nodeName
+    const context = Number(entry.inputTokenLimit)
+    if (Number.isFinite(context) && context > 0) model.contextWindow = context
+    const maxOut = Number(entry.outputTokenLimit)
+    if (Number.isFinite(maxOut) && maxOut > 0) model.maxOutput = maxOut
+    out.push(model)
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : 1))
 }
 
 /**
@@ -381,6 +431,28 @@ export function normalizeModelList(body) {
       if (Number.isFinite(context) && context > 0) model.contextWindow = context
       const maxOut = Number(entry.max_output_tokens ?? entry.maxTokens ?? entry.max_tokens)
       if (Number.isFinite(maxOut) && maxOut > 0) model.maxOutput = maxOut
+
+      // Preserve endpoint-declared input modalities.  Losing this field makes a
+      // text-only model look unknown to the form, whose UI default is image=true.
+      // The next save would then incorrectly sync ['text','image'] to DSH.
+      const declaredInput = Array.isArray(entry.input)
+        ? entry.input
+        : Array.isArray(entry.inputModalities)
+          ? entry.inputModalities
+          : Array.isArray(entry.modalities)
+            ? entry.modalities
+            : undefined
+      if (declaredInput !== undefined) {
+        const input = [...new Set(declaredInput.filter((value) => value === 'text' || value === 'image'))]
+        if (input.length > 0) model.input = input
+        if (input.length > 0) model.image = input.includes('image')
+      } else if (typeof entry.image === 'boolean') {
+        model.image = entry.image
+      } else if (typeof entry.supportsImages === 'boolean') {
+        model.image = entry.supportsImages
+      } else if (typeof entry.capabilities?.images === 'boolean') {
+        model.image = entry.capabilities.images
+      }
 
       /**
        * 推理能力：从端点响应里尽力解析。

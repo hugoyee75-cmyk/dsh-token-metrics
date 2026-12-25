@@ -40,6 +40,8 @@ Token 用量统计页，顺带管好成本与供应商余额。
 **模型接入**
 
 - 35 个服务预设，国内优先排序，选中即填好地址与协议
+- 接口格式支持 OpenAI Chat Completions / Responses、Anthropic Messages 与
+  Google Gemini API；模型发现按所选协议执行
 - 供应商余额与配额：覆盖 Sub2API / new-api / one-api 三类网关与 11 家官方平台
 - 从 pi-ai 模型目录（1241 个模型）自动识别上下文、输出上限、思考档位与附件能力
 - 一键把供应商与模型写入 DSH 模型配置
@@ -487,6 +489,11 @@ LiteLLM 里同一个模型会挂在多个渠道下，价格能差几十倍（`co
 
 先选「服务」，地址与协议会自动填好——比手抄 `baseURL` 可靠，也避免把
 Anthropic 的地址配成 OpenAI 协议这类错误。
+
+接口格式支持 `openai-completions`、`openai-responses`、`anthropic-messages`
+与 `google-generative-ai`。选择 Google Gemini 时默认使用原生 Gemini API 协议，
+从 `GET {baseURL}/models?pageSize=1000` 拉取模型并发送 `x-goog-api-key`
+请求头；其余协议继续使用 Bearer 鉴权。
 
 内置 **35 个预设**，按「国内 → 国际 → 自定义」排序：
 

@@ -342,6 +342,7 @@ const summaryResponse = () => ({
 })
 
 const supplierSaveRequests = []
+const supplierModelRequests = []
 globalThis.fetch = async (url, init) => {
   const target = String(url)
   if (target === '/api/dsh-token-metrics/supplier/sync') {
@@ -349,6 +350,15 @@ globalThis.fetch = async (url, init) => {
     supplierSaveRequests.push(payload)
     balanceResponse = { ...balanceResponse, sites: [payload.site] }
     return { ok: true, status: 200, async json() { return { ok: true, ...balanceResponse } } }
+  }
+  if (target === '/api/dsh-token-metrics/supplier/models') {
+    supplierModelRequests.push(JSON.parse(init.body))
+    return {
+      ok: true, status: 200,
+      async json() {
+        return { ok: true, models: [{ id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', contextWindow: 1048576, maxOutput: 65536 }] }
+      },
+    }
   }
   // 余额/供应商接口：返回用例准备好的数据
   if (target.includes('/api/dsh-token-metrics/balance')
@@ -2435,6 +2445,58 @@ const discoveredEntry = () => ({
   const c = derive(100, 5, 2)
   check('成本回退时不倒扣', c.remaining === 100, `实际 ${c.remaining}`)
   check('成本回退时 spent 归零', c.spent === 0, `实际 ${c.spent}`)
+}
+
+// —— Google Gemini 原生协议：选项、预设与模型拉取请求 ——
+{
+  const tree = await renderSupplierPage({ sites: [], discovered: [] })
+  let addButton
+  walkTree(tree, (node) => {
+    if (node?.type === 'button' && String(node.props?.className ?? '').includes('tu-btn-primary')
+      && Array.isArray(node.children) && node.children.includes('添加')) addButton = node
+  })
+  check('供应商页找到添加按钮', addButton !== undefined)
+  addButton?.props?.onClick?.()
+
+  resetHooks()
+  let formTree = panel.component({ t: panelInject.t, locale: panelInject.locale })
+  const selectsOf = (root) => {
+    const list = []
+    walkTree(root, (node) => { if (node?.type === 'select') list.push(node) })
+    return list
+  }
+  const firstSelects = selectsOf(formTree)
+  const apiSelect = firstSelects.find((node) => node.props?.value === 'openai-completions')
+  check('接口格式下拉存在', apiSelect !== undefined)
+  check('接口格式包含 Gemini 原生协议',
+    apiSelect?.children?.some((option) => option?.props?.value === 'google-generative-ai') === true)
+  check('Gemini 协议中文文案',
+    textsOf(apiSelect).includes('Google Gemini API'), true)
+
+  const serviceSelect = firstSelects.find((node) => node.props?.value === 'custom')
+  check('服务下拉存在', serviceSelect !== undefined)
+  serviceSelect?.props?.onChange?.({ target: { value: 'gemini' } })
+  resetHooks()
+  formTree = panel.component({ t: panelInject.t, locale: panelInject.locale })
+  const geminiSelect = selectsOf(formTree).find((node) =>
+    node.children?.some((option) => option?.props?.value === 'google-generative-ai'))
+  check('Gemini 预设默认使用原生协议', geminiSelect?.props?.value, 'google-generative-ai')
+
+  let fetchButton
+  walkTree(formTree, (node) => {
+    if (node?.type === 'button' && Array.isArray(node.children)
+      && node.children.includes('获取列表')) fetchButton = node
+  })
+  check('获取模型按钮存在', fetchButton !== undefined)
+  const before = supplierModelRequests.length
+  fetchButton?.props?.onClick?.()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  check('获取模型请求携带协议', supplierModelRequests.length === before + 1)
+  check('Gemini 模型拉取发送 google-generative-ai',
+    supplierModelRequests.at(-1)?.api, 'google-generative-ai')
+  check('Gemini 模型拉取保留站点 baseUrl',
+    supplierModelRequests.at(-1)?.baseUrl,
+    'https://generativelanguage.googleapis.com/v1beta')
 }
 
 if (failures.length > 0) {

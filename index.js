@@ -61,7 +61,7 @@ export const name = 'dsh-token-metrics'
  * selfReload 在激活前会拿它和「期望版本」比对，确保替换上去的确实是新代码，
  * 而不是缓存里的旧对象。因此这个值必须跟着 package.json 一起更新。
  */
-export const version = '0.4.6'
+export const version = '0.4.7'
 
 /** 本包目录（file:// URL，带尾斜杠），热重载与自更新用它定位文件。 */
 const PACKAGE_URL = new URL('./', import.meta.url).href
@@ -3434,7 +3434,8 @@ export function apply(ctx, rawConfig) {
                     apiKey = await resolveSiteKey(ctx, { id, keyEnv: discoveredKeyEnv(ctx, id) })
                   }
                 }
-                sendJson(res, 200, await discoverModels({ baseUrl, apiKey, fetchImpl: globalThis.fetch }))
+                const api = typeof body.api === 'string' && body.api !== '' ? body.api : undefined
+                sendJson(res, 200, await discoverModels({ baseUrl, api, apiKey, fetchImpl: globalThis.fetch }))
               } catch (error) {
                 sendJson(res, 400, { error: error?.message ?? String(error) })
               }

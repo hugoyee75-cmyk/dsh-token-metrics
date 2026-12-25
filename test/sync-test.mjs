@@ -231,6 +231,36 @@ function checkTrue(label, condition, detail = '') {
     check(`旧 supportsImages=${enabled} 能同步`, alias.models[0].input,
       enabled ? ['text', 'image'] : ['text'])
   }
+
+  // Google Gemini 原生协议：自定义/未命中目录的 provider 必须显式写 api。
+  const gemini = buildProviderConfig({
+    id: 'gemini', label: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    api: 'google-generative-ai', keyEnv: 'GEMINI_API_KEY',
+    models: [{ id: 'gemini-2.5-pro', contextWindow: 1048576, maxOutput: 65536 }],
+  }, { catalog: knownCatalog })
+  check('Gemini 同步协议', gemini.api, 'google-generative-ai')
+  check('Gemini 同步地址', gemini.baseURL, 'https://generativelanguage.googleapis.com/v1beta')
+  check('Gemini 同步凭据引用', gemini.apiKeyEnv, 'GEMINI_API_KEY')
+  check('Gemini 同步模型容量', gemini.models[0], {
+    id: 'gemini-2.5-pro', contextWindow: 1048576, maxTokens: 65536,
+  })
+
+  // 命中 DSH 目录中的 google provider 时，协议与默认地址交给目录。
+  const geminiCatalog = {
+    google: {
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      api: 'google-generative-ai',
+      modelIds: ['gemini-2.5-pro'],
+    },
+  }
+  const geminiKnown = buildProviderConfig({
+    id: 'google', label: 'Google', api: 'google-generative-ai',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    models: [{ id: 'gemini-2.5-pro' }],
+  }, { catalog: geminiCatalog })
+  check('Gemini 目录内路由不写 api', geminiKnown.api, undefined)
+  check('Gemini 目录内路由不写 baseURL', geminiKnown.baseURL, undefined)
 }
 
 //#endregion

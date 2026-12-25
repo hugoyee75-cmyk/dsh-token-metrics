@@ -3,6 +3,33 @@
 本文件记录本项目的显著变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.7] - 2026-12-24
+
+模型接入支持 Google Gemini 原生 API 协议。
+
+### 新增
+
+- **模型接入支持 Google Gemini 原生协议**（issue #14 by @chulingera2025）：
+  「接口格式」新增 `google-generative-ai`（Google Gemini API），Google Gemini
+  预设默认使用该协议
+- **按协议发现模型**：Gemini 使用 `GET {baseURL}/models?pageSize=1000` 和
+  `x-goog-api-key`，解析 `models` 数组，去掉 `models/` 前缀，只保留
+  `supportedGenerationMethods` 包含 `generateContent` 的模型，并把
+  `inputTokenLimit` / `outputTokenLimit` 映射为上下文窗口与最大输出
+- **同步到 DSH**：自定义 Gemini 路由显式写入 `api: google-generative-ai` 与
+  `baseURL`；若命中 DSH 模型目录中的 `google` 路由，则按目录解析协议与地址
+- OpenAI 兼容协议与 Anthropic 协议保持原有的 Bearer 鉴权、模型发现和同步行为
+
+### 验证
+
+- 使用当前 DSH `0.3.0-rc.5` 的 `dsh-llm-pi-ai` 原生配置 schema 验证：
+  `google-generative-ai` 路由及图片开启/关闭时的 `input` 配置均被接受
+- 回归测试覆盖 Gemini 请求地址、请求头、响应解析、模型过滤与容量映射，
+  以及协议选择器、Gemini 预设和模型拉取请求携带协议
+- 全量 `npm run check` 通过
+
+[0.4.7]: https://github.com/hugoyee75-cmyk/dsh-token-metrics/releases/tag/v0.4.7
+
 ## [0.4.6] - 2026-12-15
 
 修复新版 DSH 下的模型接入和图片能力同步。

@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import {
   probeBalance, normalizeBaseUrl, parseNewApiBalance, parseOneApiSubscription,
   parseOneApiUsage, parseSub2ApiUsage, BalanceBook, discoverModels, normalizeModelList,
+  normalizeGeminiModelList,
 } from '../src/balance.js'
 
 const failures = []
@@ -206,6 +207,91 @@ check('非字符串安全', normalizeBaseUrl(null), '')
   check('403 归类为 unauthorized', failKinds[2][1], 'unauthorized')
   check('500 归类为 bad-status', failKinds[3][1], 'bad-status')
 
+  // —— Gemini 原生模型发现：协议、请求头、解析与过滤 ——
+  {
+    const calls = []
+    const geminiFetch = async (url, init) => {
+      calls.push({ url: String(url), headers: init?.headers ?? {} })
+      return {
+        ok: true, status: 200,
+        async json() {
+          return {
+            models: [
+              {
+                name: 'models/gemini-2.5-pro',
+                displayName: 'Gemini 2.5 Pro',
+                inputTokenLimit: 1048576,
+                outputTokenLimit: 65536,
+                supportedGenerationMethods: ['generateContent', 'countTokens'],
+              },
+              {
+                name: 'models/text-embedding-004',
+                displayName: 'Text Embedding 004',
+                inputTokenLimit: 2048,
+                supportedGenerationMethods: ['embedContent'],
+              },
+              {
+                name: 'models/gemini-2.5-pro',
+                displayName: 'Duplicate',
+                supportedGenerationMethods: ['generateContent'],
+              },
+            ],
+          }
+        },
+      }
+    }
+    const gemini = await discoverModels({
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/',
+      apiKey: 'gemini-test-key',
+      api: 'google-generative-ai',
+      fetchImpl: geminiFetch,
+    })
+    check('Gemini 发现成功', gemini.ok, true)
+    check('Gemini 模型列表只保留 generateContent 并去重',
+      gemini.models, [{
+        id: 'gemini-2.5-pro',
+        name: 'Gemini 2.5 Pro',
+        contextWindow: 1048576,
+        maxOutput: 65536,
+      }])
+    check('Gemini 请求只走原生模型端点',
+      calls.map((call) => call.url),
+      ['https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000'])
+    check('Gemini 使用 x-goog-api-key', calls[0]?.headers['x-goog-api-key'], 'gemini-test-key')
+    check('Gemini 不使用 Bearer', calls[0]?.headers.authorization, undefined)
+
+    const parsed = normalizeGeminiModelList({
+      models: [
+        { name: 'models/a', displayName: 'A', inputTokenLimit: 100, outputTokenLimit: 20, supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/b', displayName: 'B', supportedGenerationMethods: ['embedContent'] },
+      ],
+    })
+    check('Gemini 响应归一化容量字段', parsed,
+      [{ id: 'a', name: 'A', contextWindow: 100, maxOutput: 20 }])
+    check('Gemini 响应不用 name 当显示名', parsed[0]?.name, 'A')
+  }
+
+  // 默认 OpenAI 兼容协议仍保持 Bearer 与 /v1/models 优先。
+  {
+    const calls = []
+    const openai = await discoverModels({
+      baseUrl: 'https://relay.test/v1',
+      apiKey: 'relay-key',
+      api: 'openai-responses',
+      fetchImpl: async (url, init) => {
+        calls.push({ url: String(url), headers: init?.headers ?? {} })
+        return {
+          ok: true, status: 200,
+          async json() { return { data: [{ id: 'relay-model', name: 'Relay Model' }] } },
+        }
+      },
+    })
+    check('OpenAI 兼容发现仍成功', openai.ok, true)
+    check('OpenAI 兼容发现请求 /v1/models', calls[0]?.url, 'https://relay.test/v1/models')
+    check('OpenAI 兼容发现使用 Bearer', calls[0]?.headers.authorization, 'Bearer relay-key')
+    check('OpenAI 兼容发现不发送 Gemini 头', calls[0]?.headers['x-goog-api-key'], undefined)
+  }
+
   book.recordResult('relay-a', { ok: true, usd: 12.5, useUsd: 0, usedUsd: 1.5, limitUsd: 14, kind: 'new-api', username: 'u' })
   check('记录余额', book.sites[0].lastBalance.usd, 12.5)
   check('记录时间', book.sites[0].lastCheckedAt, 5000)
@@ -363,6 +449,15 @@ check('非字符串安全', normalizeBaseUrl(null), '')
   const r6 = normalizeModelList([{ id: 'f' }])[0]
   check('无推理信息时不臆造', r6.reasoning, undefined)
   check('无推理信息时档位为空', r6.thinkingLevels, undefined)
+
+  const textOnly = normalizeModelList([{ id: 'text-only', input: ['text'] }])[0]
+  check('端点 text input 被保留', textOnly.input, ['text'])
+  check('端点 text input 推导图片关闭', textOnly.image, false)
+  const vision = normalizeModelList([{ id: 'vision', input: ['text', 'image', 'text'] }])[0]
+  check('端点 image input 去重保留', vision.input, ['text', 'image'])
+  check('端点 image input 推导图片开启', vision.image, true)
+  const imageFlag = normalizeModelList([{ id: 'flag', supportsImages: true }])[0]
+  check('supportsImages 兼容字段保留', imageFlag.image, true)
 }
 
 //#endregion

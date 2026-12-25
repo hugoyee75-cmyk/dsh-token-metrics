@@ -249,7 +249,7 @@ const ownerResponse = fakeResponse()
 await metricsRoute.handler({ method: 'GET', url: '/api/dsh-token-metrics/version', headers: {} }, ownerResponse,
   { principal: { kind: 'owner' } })
 check('Owner Peer 可访问统计 API', ownerResponse.status, 200)
-check('Owner Peer 响应当前版本', JSON.parse(ownerResponse.body).version, '0.4.6')
+check('Owner Peer 响应当前版本', JSON.parse(ownerResponse.body).version, '0.4.7')
 
 const storeFile = join(home, 'token-metrics', 'usage.json')
 check('数据文件已写出', existsSync(storeFile), true)
